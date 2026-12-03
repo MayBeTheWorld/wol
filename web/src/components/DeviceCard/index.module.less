@@ -1,14 +1,17 @@
 .device {
-  padding: 24px;
-  transition: all 0.3s ease;
+  box-sizing: border-box;
+  height: 148px;
+  padding: 20px 24px;
   display: flex;
   align-items: center;
+  gap: 24px;
   border-radius: 8px;
   position: relative;
   overflow: hidden;
 }
 
 .switch {
+  flex-shrink: 0;
   width: 48px;
   height: 48px;
   line-height: 48px;
@@ -19,46 +22,71 @@
 }
 
 .info {
-  flex-grow: 1;
-  padding-left: 24px;
+  flex: 1;
+  min-width: 0;
+  padding-right: 12px;
+}
+
+.name,
+.mac,
+.address {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .name {
   line-height: 24px;
-  padding-bottom: 10px;
+  margin-bottom: 4px;
   font-size: 16px;
   font-weight: 600;
-  white-space: nowrap;
+}
+
+.mac,
+.address {
+  line-height: 20px;
+  font-size: 12px;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  font-size: 12px;
+}
+
+.statusText {
+  min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.mac {
-  line-height: 18px;
-  font-size: 14px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.statusHelp {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 13px;
 }
 
-@position-right: 24px + 20px;
-
-.online {
-  position: absolute;
-  top: 50%;
-  right: @position-right;
-  transform: translate(50%, -50%);
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
+.statusHelp:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
-.loading {
-  position: absolute;
-  top: 50%;
-  right: @position-right;
-  transform: translate(50%, -50%);
-  font-size: 40px;
+.statusDetails {
+  overflow-wrap: anywhere;
+  line-height: 1.7;
 }
 
 .edit {
@@ -75,4 +103,11 @@
   border-radius: 50%;
   cursor: pointer;
   text-align: center;
+}
+
+@media (max-width: 480px) {
+  .device {
+    padding-inline: 18px;
+    gap: 16px;
+  }
 }

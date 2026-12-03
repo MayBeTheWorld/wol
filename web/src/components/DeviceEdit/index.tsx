@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from "react";
-import { Form, Input, Modal, InputNumber } from "antd";
+import { Form, Input, Modal, InputNumber, Select } from "antd";
 import { get } from "lodash-es";
 import { Device } from "@/types/device";
 import useMessage from "@/hooks/useMessage";
@@ -69,6 +69,7 @@ export default function DeviceEdit({
         ip: device.ip,
         netmask: device.netmask,
         port: device.port,
+        detection_ports: device.detection_ports ?? [],
       });
     } else {
       form.resetFields();
@@ -197,6 +198,25 @@ export default function DeviceEdit({
           initialValue={9}
         >
           <InputNumber min={0} max={65535} />
+        </Form.Item>
+        <Form.Item
+          name="detection_ports"
+          label="检测 TCP 端口（可选）"
+          extra="Ping 始终检测；填写已开启的服务端口，与唤醒端口独立。"
+          normalize={(v: (string | number)[]) => v.map(Number)}
+          rules={[
+            {
+              validator: async (_, v: number[] = []) => {
+                if (
+                  v.length > 8 ||
+                  v.some((n) => !Number.isInteger(n) || n < 1 || n > 65535)
+                )
+                  throw new Error("最多 8 个 1–65535 的端口");
+              },
+            },
+          ]}
+        >
+          <Select mode="tags" tokenSeparators={[","]} />
         </Form.Item>
       </Form>
     </Modal>

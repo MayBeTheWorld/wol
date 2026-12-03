@@ -29,6 +29,8 @@ pub struct Device {
   pub ip: String,
   pub port: Option<u16>,
   pub netmask: String,
+  #[serde(default)]
+  pub detection_ports: Vec<u16>,
 }
 
 #[derive(Debug, Clone, Serialize)]
