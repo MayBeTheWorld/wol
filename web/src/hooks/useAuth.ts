@@ -1,42 +1,43 @@
-import useSWR, { SWRConfiguration, useSWRConfig } from 'swr';
-import useSWRMutation, { SWRMutationConfiguration } from 'swr/mutation';
-import fetcher from '@/utils/fetcher';
-import { Auth } from '@/types/auth';
-
-type UseSaveAuthConfig = SWRMutationConfiguration<
-Auth,
-Error,
-'/auth/save',
-Auth | null
->;
-
-export function useAuth(config?: SWRConfiguration<Auth | null>) {
-  return useSWR<Auth | null>(
-    '/auth/info',
-    (url) => fetcher.get<unknown, Auth | null>(url),
-    {
-      revalidateOnFocus: false,
-      ...config,
-    },
-  );
+import { useEffect } from "react";
+import useSWR, { SWRConfiguration } from "swr";
+import fetcher from "@/utils/fetcher";
+import { Auth } from "@/types/auth";
+export function requestLogin() {
+  window.dispatchEvent(new Event("wol-auth-required"));
 }
-
-export function useSaveAuth(config?: UseSaveAuthConfig) {
-  const { mutate } = useSWRConfig();
-
-  return useSWRMutation(
-    '/auth/save',
-    async (url, { arg }: { arg: Auth | null }) => {
-      const resp = await fetcher.post<unknown, Auth>(url, arg);
-      return resp;
-    },
-    {
-      ...config,
-      onSuccess: (resp, ...args) => {
-        config?.onSuccess?.(resp, ...args);
-        // 清理所有本地数据
-        mutate(() => true, undefined, { revalidate: true });
-      },
-    },
+export function authChanged() {
+  window.dispatchEvent(new Event("wol-auth-changed"));
+}
+export function useAuth(config?: SWRConfiguration<Auth>) {
+  const result = useSWR<Auth>(
+    "/auth/info",
+    (url) => fetcher.get<unknown, Auth>(url),
+    { revalidateOnFocus: true, ...config },
   );
+  const { mutate } = result;
+  useEffect(() => {
+    const refresh = () => {
+      void mutate();
+    };
+    window.addEventListener("wol-auth-changed", refresh);
+    return () => window.removeEventListener("wol-auth-changed", refresh);
+  }, [mutate]);
+  useEffect(() => {
+    if (!result.data?.authenticated || !result.data.expires_at) return;
+    const timer = setTimeout(
+      () => {
+        void mutate();
+      },
+      Math.max(1000, result.data.expires_at * 1000 - Date.now() + 100),
+    );
+    return () => clearTimeout(timer);
+  }, [result.data?.authenticated, result.data?.expires_at, mutate]);
+  return {
+    ...result,
+    requireAuth: () => {
+      if (result.data?.authenticated) return true;
+      requestLogin();
+      return false;
+    },
+  };
 }

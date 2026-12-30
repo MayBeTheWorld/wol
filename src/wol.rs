@@ -78,10 +78,10 @@ fn calculate_broadcast(ip: &str, netmask: &str) -> Result<String> {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct WakeData {
-  ip: String,
-  port: Option<u16>,
-  mac: String,
-  netmask: String,
+  pub(crate) ip: String,
+  pub(crate) port: Option<u16>,
+  pub(crate) mac: String,
+  pub(crate) netmask: String,
 }
 
 pub fn wake(data: &WakeData) -> Result<()> {

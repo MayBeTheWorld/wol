@@ -3,12 +3,14 @@ import useSWRMutation, { SWRMutationConfiguration } from "swr/mutation";
 import { nanoid } from "nanoid";
 import fetcher from "@/utils/fetcher";
 import { Device } from "@/types/device";
+import { requestLogin } from "@/hooks/useAuth";
 
+type DeviceMutation = Device[] | ((current: Device[]) => Device[]);
 type UseSaveDevicesConfig = SWRMutationConfiguration<
   Device[],
   Error,
   "/device/save",
-  Device[]
+  DeviceMutation
 >;
 
 export function useDevices(config?: SWRConfiguration<Device[]>) {
@@ -18,6 +20,7 @@ export function useDevices(config?: SWRConfiguration<Device[]>) {
       const resp = await fetcher.get<unknown, Omit<Device, "uid">[]>(url);
       const devices = resp.map((item) => ({
         ...item,
+        power_configured: item.power_configured ?? Boolean(item.ssh),
         uid: nanoid(),
       }));
 
@@ -34,10 +37,27 @@ export function useSaveDevices(config?: UseSaveDevicesConfig) {
   const { mutate } = useDevices();
   return useSWRMutation(
     "/device/save",
-    async (url, { arg }: { arg: Device[] }) => {
+    async (url, { arg }: { arg: DeviceMutation }) => {
+      let next: Device[];
+      if (typeof arg === "function") {
+        const latest = await fetcher.get<unknown, Omit<Device, "uid">[]>(
+          "/device/all",
+        );
+        if (
+          latest.some((item) =>
+            Object.prototype.hasOwnProperty.call(item, "power_configured"),
+          )
+        ) {
+          requestLogin();
+          throw new Error("请登录后重新执行保存操作");
+        }
+        next = arg(latest.map((item) => ({ ...item, uid: nanoid() })));
+      } else {
+        next = arg;
+      }
       const resp = await fetcher.post<unknown, Omit<Device, "uid">[]>(
         url,
-        arg.map((item) => ({
+        next.map((item) => ({
           ...item,
           uid: undefined,
         })),
@@ -45,6 +65,7 @@ export function useSaveDevices(config?: UseSaveDevicesConfig) {
 
       const devices: Device[] = resp.map((item) => ({
         ...item,
+        power_configured: item.power_configured ?? Boolean(item.ssh),
         uid: nanoid(),
       }));
 
@@ -57,18 +78,18 @@ export function useSaveDevices(config?: UseSaveDevicesConfig) {
 }
 
 export function useAddDevice(config?: UseSaveDevicesConfig) {
-  const { data: devices = [] } = useDevices();
   const saveDevices = useSaveDevices(config);
 
   return {
     ...saveDevices,
     trigger: (device: Omit<Device, "uid">) => {
-      devices.push({
-        ...device,
-        uid: nanoid(),
-      });
-
-      return saveDevices.trigger(devices);
+      return saveDevices.trigger((current) => [
+        ...current,
+        {
+          ...device,
+          uid: nanoid(),
+        },
+      ]);
     },
   };
 }
@@ -80,24 +101,34 @@ export function useUpdateDevice(config?: UseSaveDevicesConfig) {
   return {
     ...saveDevices,
     trigger: (device: Device) => {
-      const index = devices.findIndex((item) => item.uid === device.uid);
-      if (index !== -1) {
-        devices[index] = device;
-      }
-
-      return saveDevices.trigger(devices);
+      const original = devices.find((item) => item.uid === device.uid);
+      return saveDevices.trigger((current) => {
+        if (
+          !original ||
+          !current.some(
+            (item) => item.mac.toUpperCase() === original.mac.toUpperCase(),
+          )
+        )
+          throw new Error("设备配置已变化，请刷新后重试");
+        return current.map((item) =>
+          item.mac.toUpperCase() === original.mac.toUpperCase() ? device : item,
+        );
+      });
     },
   };
 }
 
 export function useDeleteDevice(config?: UseSaveDevicesConfig) {
-  const { data: devices = [] } = useDevices();
   const saveDevices = useSaveDevices(config);
 
   return {
     ...saveDevices,
     trigger: (device: Device) =>
-      saveDevices.trigger(devices.filter((item) => item.uid !== device.uid)),
+      saveDevices.trigger((current) =>
+        current.filter(
+          (item) => item.mac.toUpperCase() !== device.mac.toUpperCase(),
+        ),
+      ),
   };
 }
 
@@ -107,7 +138,7 @@ export function useWakeDevice(
   return useSWRMutation(
     "/device/wake",
     async (url, { arg }: { arg: Device }) => {
-      await fetcher.post(url, arg);
+      await fetcher.post(url, { mac: arg.mac });
     },
     config,
   );

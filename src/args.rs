@@ -8,6 +8,9 @@ lazy_static! {
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 pub struct Args {
+  /// Set administrator credentials interactively, then exit
+  #[arg(long)]
+  pub set_admin: Option<String>,
   /// App listen port
   #[arg(short, long, default_value_t = 3300)]
   pub port: u16,

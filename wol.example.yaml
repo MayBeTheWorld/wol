@@ -1,7 +1,11 @@
-user: null
+# 首次管理员通过服务器终端运行 wol --set-admin admin 创建。
+# 未初始化管理员时仍可查看状态和唤醒，管理写操作保持禁用。
 devices:
   - name: Windows
     mac: 00:00:00:00:00:00
     ip: 192.168.1.1
     netmask: 255.255.255.0
     port: 9
+    detection_ports: []
+    # SSH 配置可在管理员登录后的设备编辑中添加。
+    # 私钥内容、Windows 密码不要放入此文件或 Git。

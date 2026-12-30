@@ -1,149 +1,156 @@
+use actix_web::{
+  Error, HttpResponse,
+  body::EitherBody,
+  dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready},
+};
+use futures_util::future::LocalBoxFuture;
+use serde::Serialize;
 use std::{
-  fmt,
   future::{Ready, ready},
   rc::Rc,
 };
-
-use actix_web::{
-  Error, HttpResponse, ResponseError,
-  body::BoxBody,
-  dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready},
-  http::{
-    StatusCode,
-    header::{AUTHORIZATION, WWW_AUTHENTICATE},
-  },
-};
-use anyhow::{Result, anyhow};
-use base64::prelude::{BASE64_STANDARD, Engine};
-use futures_util::future::LocalBoxFuture;
-
-use crate::{errors::AppError, settings::SETTINGS};
-
-fn parse_header(req: &ServiceRequest) -> Result<(String, String)> {
-  let header = req
-    .headers()
-    .get(AUTHORIZATION)
-    .ok_or(anyhow!("failed get header"))?;
-
-  // "Basic *" length
-  if header.len() < 7 {
-    return Err(anyhow!("failed parse header"));
-  }
-
-  let mut parts = header.to_str()?.splitn(2, ' ');
-  let is_basic = parts.next().is_some_and(|scheme| scheme == "Basic");
-
-  if !is_basic {
-    return Err(anyhow!("failed parse header"));
-  }
-
-  let decoded =
-    BASE64_STANDARD.decode(parts.next().ok_or(anyhow!("failed get header content"))?)?;
-
-  let credentials = String::from_utf8(decoded)?;
-  let mut credentials = credentials.splitn(2, ':');
-
-  let user_id = credentials
-    .next()
-    .ok_or(anyhow!("failed get user_id"))
-    .map(|user_id| user_id.to_string())?;
-
-  let password = credentials
-    .next()
-    .ok_or(anyhow!("failed get password"))
-    .map(|password| password.to_string())?;
-
-  Ok((user_id, password))
+#[derive(Serialize)]
+struct Message {
+  message: &'static str,
 }
-
-// There are two steps in middleware processing.
-// 1. Middleware initialization, middleware factory gets called with
-//    next service in chain as parameter.
-// 2. Middleware's call method gets called with normal request.
+// Retain the type name to keep application wiring stable.
 pub struct BasicAuth;
-
-// Middleware factory is `Transform` trait
-// `S` - type of the next service
-// `B` - type of response's body
+pub struct AdminMiddleware<S> {
+  service: Rc<S>,
+}
 impl<S, B> Transform<S, ServiceRequest> for BasicAuth
 where
   S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
   S::Future: 'static,
   B: 'static,
 {
-  type Response = ServiceResponse<B>;
+  type Response = ServiceResponse<EitherBody<B>>;
   type Error = Error;
   type InitError = ();
-  type Transform = BasicAuthMiddleware<S>;
-  type Future = Ready<Result<Self::Transform, Self::InitError>>;
-
+  type Transform = AdminMiddleware<S>;
+  type Future = Ready<Result<Self::Transform, ()>>;
   fn new_transform(&self, service: S) -> Self::Future {
-    ready(Ok(BasicAuthMiddleware {
+    ready(Ok(AdminMiddleware {
       service: Rc::new(service),
     }))
   }
 }
-
-pub struct BasicAuthMiddleware<S> {
-  service: Rc<S>,
-}
-
-impl<S, B> Service<ServiceRequest> for BasicAuthMiddleware<S>
+impl<S, B> Service<ServiceRequest> for AdminMiddleware<S>
 where
   S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
   S::Future: 'static,
   B: 'static,
 {
-  type Response = ServiceResponse<B>;
+  type Response = ServiceResponse<EitherBody<B>>;
   type Error = Error;
-  type Future = LocalBoxFuture<'static, Result<Self::Response, Self::Error>>;
-
+  type Future = LocalBoxFuture<'static, Result<Self::Response, Error>>;
   forward_ready!(service);
-
   fn call(&self, req: ServiceRequest) -> Self::Future {
     let service = Rc::clone(&self.service);
-
     Box::pin(async move {
-      let auth = {
-        // 确保锁被释放掉, 否则 RwLock 会死锁
-        let auth = &SETTINGS.read().map_err(AppError::from)?.auth;
-
-        auth.clone()
-      };
-      if let Some(auth) = auth {
-        let (user_id, password) = parse_header(&req).map_err(|_| BasicAuthError)?;
-        if auth.username == user_id && auth.password == password {
-          let res = service.call(req).await?;
-          Ok(res)
-        } else {
-          Err(BasicAuthError.into())
-        }
-      } else {
-        let res = service.call(req).await?;
-        Ok(res)
+      let method = req.method().as_str();
+      let mutation = !matches!(method, "GET" | "HEAD" | "OPTIONS");
+      if mutation && !crate::admin::same_origin(req.request()) {
+        return Ok(
+          req
+            .into_response(HttpResponse::Forbidden().json(Message {
+              message: "跨来源操作被拒绝",
+            }))
+            .map_into_right_body(),
+        );
       }
+      let path = req.path().trim_end_matches('/');
+      if !crate::admin::public_route(method, path) {
+        if !crate::admin::authenticated(req.request()) {
+          return Ok(
+            req
+              .into_response(HttpResponse::Unauthorized().json(Message {
+                message: "需要管理员登录",
+              }))
+              .map_into_right_body(),
+          );
+        }
+        if mutation && !crate::admin::csrf_valid(req.request()) {
+          return Ok(
+            req
+              .into_response(HttpResponse::Forbidden().json(Message {
+                message: "CSRF 校验失败，请重新登录",
+              }))
+              .map_into_right_body(),
+          );
+        }
+      }
+      Ok(service.call(req).await?.map_into_left_body())
     })
   }
 }
 
-#[derive(Debug)]
-pub struct BasicAuthError;
-
-impl fmt::Display for BasicAuthError {
-  // This trait requires `fmt` with this exact signature.
-  fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-    write!(f, "BasicAuthError{self:?}")
-  }
-}
-
-impl ResponseError for BasicAuthError {
-  fn status_code(&self) -> StatusCode {
-    StatusCode::UNAUTHORIZED
-  }
-
-  fn error_response(&self) -> HttpResponse<BoxBody> {
-    HttpResponse::build(self.status_code())
-      .insert_header((WWW_AUTHENTICATE, "Basic"))
-      .finish()
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use actix_web::{App, http::StatusCode, test, web};
+  #[actix_web::test]
+  async fn protected_routes_and_csrf_fail_closed() {
+    let _guard = crate::admin::TEST_LOCK.lock().unwrap();
+    let app = test::init_service(
+      App::new()
+        .wrap(BasicAuth)
+        .default_service(web::to(|| async { HttpResponse::Ok().finish() })),
+    )
+    .await;
+    let wake = test::call_service(
+      &app,
+      test::TestRequest::post()
+        .uri("/api/device/wake")
+        .to_request(),
+    )
+    .await;
+    assert_eq!(wake.status(), StatusCode::OK);
+    for path in [
+      "/api/device/save",
+      "/api/device/power",
+      "/api/device/power/cancel",
+      "/api/device/power/test",
+      "/api/auth/password",
+      "/api/auth/save",
+    ] {
+      let response =
+        test::call_service(&app, test::TestRequest::post().uri(path).to_request()).await;
+      assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let power_status = test::call_service(
+      &app,
+      test::TestRequest::get()
+        .uri("/api/device/power/status?mac=30:9C:23:01:32:13")
+        .to_request(),
+    )
+    .await;
+    assert_eq!(power_status.status(), StatusCode::UNAUTHORIZED);
+    let rejected = test::call_service(
+      &app,
+      test::TestRequest::post()
+        .uri("/api/device/wake")
+        .insert_header(("Host", "localhost:3300"))
+        .insert_header(("Origin", "https://evil.example"))
+        .to_request(),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
+    let (id, _) = crate::admin::create("admin".into());
+    for path in [
+      "/api/device/save",
+      "/api/device/power/cancel",
+      "/api/device/power/test",
+    ] {
+      let response = test::call_service(
+        &app,
+        test::TestRequest::post()
+          .uri(path)
+          .cookie(actix_web::cookie::Cookie::new(crate::admin::COOKIE, id.clone()))
+          .to_request(),
+      )
+      .await;
+      assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
   }
 }

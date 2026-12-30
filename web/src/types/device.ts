@@ -6,6 +6,13 @@ export interface Device {
   netmask: string;
   port: number;
   detection_ports?: number[];
+  power_configured?: boolean;
+  ssh?: {
+    username: string;
+    port: number;
+    identity_file: string;
+    known_hosts_file: string;
+  } | null;
 }
 
 export enum DeviceStatus {

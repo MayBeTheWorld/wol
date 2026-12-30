@@ -11,3 +11,5 @@ target/
 
 wol.yaml
 wol.yml
+*.power-history.yaml
+*.yaml.tmp
